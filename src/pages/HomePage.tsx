@@ -1,6 +1,6 @@
 import React from 'react';
 import { Movie } from '../types';
-import { MOVIES } from '../data/movies';
+import { useCineverseData } from '../context/CineverseDataContext';
 import { GALLERY_ITEMS } from '../data/gallery';
 import { MovieCard } from '../components/MovieCard';
 import { Ticket, Sparkles, Armchair, Projector, ChevronRight, Star, ShieldCheck } from 'lucide-react';
@@ -16,9 +16,10 @@ export const HomePage: React.FC<HomePageProps> = ({
   onBookMovie,
   onSelectGalleryItem
 }) => {
+  const { movies } = useCineverseData();
   // Separate movies by status
-  const nowShowingMovies = MOVIES.filter((m) => m.status === 'NOW SHOWING' || m.status === 'BOOKING OPEN');
-  const comingSoonMovies = MOVIES.filter((m) => m.status === 'COMING SOON');
+  const nowShowingMovies = movies.filter((m) => m.status === 'NOW SHOWING' || m.status === 'BOOKING OPEN');
+  const comingSoonMovies = movies.filter((m) => m.status === 'COMING SOON');
 
   // Preview 4 gallery items
   const galleryPreview = GALLERY_ITEMS.slice(0, 4);
@@ -28,24 +29,23 @@ export const HomePage: React.FC<HomePageProps> = ({
       {/* ========================================================
           HERO SECTION - CINEMATIC SPIDER-MAN NIGHT SCENE
           ======================================================== */}
-      <section className="relative min-h-[90vh] md:min-h-screen flex items-center justify-center overflow-hidden bg-[#080808]">
+      <section className="relative min-h-[90vh] md:min-h-screen flex items-center justify-center overflow-hidden bg-[#20232B]">
         {/* Cinematic Spider-Man Hero Background */}
         <div className="absolute inset-0 z-0">
           <img
-            src="https://msagdwggbnuysrbwngoc.supabase.co/storage/v1/object/public/Cineverse-theater-images/theater-hero%20section-image.jpeg"
+            src="https://msagdwggbnuysrbwngoc.supabase.co/storage/v1/object/public/Cineverse-theater-images/herobanner%20imge%20cineverse.png"
             alt="Spider-Man swinging between skyscrapers at night"
             referrerPolicy="no-referrer"
-            className="w-full h-full object-cover object-center scale-100 animate-in fade-in duration-1000"
+            className="w-full h-full object-cover object-[center_22%] sm:object-[center_28%] md:object-center brightness-[1.22] contrast-[1.12] saturate-[1.32] scale-100 animate-in fade-in duration-1000"
           />
-          {/* Dark transparent gradient overlay in deep black & burgundy */}
-          <div className="absolute inset-0 bg-gradient-to-t from-[#080808] via-[#080808]/75 to-[#3A0715]/40" />
-          <div className="absolute inset-0 bg-radial from-transparent via-[#080808]/60 to-[#080808]" />
+          {/* Subtle Slate Charcoal transparent gradient to preserve vibrant hero visibility while keeping text readable */}
+          <div className="absolute inset-0 bg-gradient-to-b from-[#20232B]/25 via-[#20232B]/15 to-[#20232B]/70" />
         </div>
 
         {/* Hero Content */}
         <div className="relative z-10 max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-20 text-center flex flex-col items-center">
           {/* Small Heading */}
-          <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#3A0715]/80 border border-[#D4AF37]/40 backdrop-blur-md mb-6 shadow-[0_0_15px_rgba(212,175,55,0.2)]">
+          <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#20232B]/75 border border-[#D4AF37]/50 backdrop-blur-md mb-6 shadow-[0_0_15px_rgba(212,175,55,0.25)]">
             <Sparkles className="w-3.5 h-3.5 text-[#D4AF37]" />
             <span className="text-xs uppercase tracking-[0.25em] text-[#D4AF37] font-semibold">
               WELCOME TO CINEVERSE
@@ -53,17 +53,17 @@ export const HomePage: React.FC<HomePageProps> = ({
           </div>
 
           {/* Main Heading */}
-          <h1 className="font-serif-brand text-4xl sm:text-6xl md:text-7xl font-extrabold text-white tracking-tight leading-[1.1] mb-6 max-w-4xl text-balance drop-shadow-2xl">
+          <h1 className="font-serif-brand text-4xl sm:text-6xl md:text-7xl font-extrabold text-white tracking-tight leading-[1.1] mb-6 max-w-4xl text-balance drop-shadow-[0_4px_20px_rgba(12,14,20,0.88)]">
             WHERE CINEMA BECOMES AN EXPERIENCE
           </h1>
 
           {/* Subtitle */}
-          <p className="text-lg sm:text-2xl text-neutral-200 font-light max-w-2xl mb-10 leading-relaxed drop-shadow-md">
+          <p className="text-lg sm:text-2xl text-white font-light max-w-2xl mb-10 leading-relaxed drop-shadow-[0_2px_14px_rgba(12,14,20,0.9)]">
             Experience the Magic of Movies on the Big Screen.
           </p>
 
-          {/* Hero CTAs */}
-          <div className="flex flex-col sm:flex-row items-center gap-4">
+          {/* Hero CTA */}
+          <div className="flex items-center justify-center">
             <button
               onClick={() => onNavigate('booking')}
               className="flex items-center gap-3 px-8 py-4 bg-gradient-to-r from-[#D4AF37] via-[#E2C35D] to-[#AA820A] text-black font-extrabold text-sm uppercase tracking-widest rounded-lg shadow-[0_6px_25px_rgba(212,175,55,0.4)] hover:shadow-[0_8px_35px_rgba(212,175,55,0.65)] hover:scale-105 active:scale-95 transition-all duration-300 cursor-pointer"
@@ -71,33 +71,25 @@ export const HomePage: React.FC<HomePageProps> = ({
               <Ticket className="w-5 h-5 text-black" />
               <span>BOOK YOUR TICKETS</span>
             </button>
-
-            <button
-              onClick={() => onNavigate('gallery')}
-              className="flex items-center gap-2 px-6 py-4 bg-[#3A0715]/80 hover:bg-[#3A0715] text-white border border-[#D4AF37]/40 hover:border-[#D4AF37] font-semibold text-sm uppercase tracking-wider rounded-lg backdrop-blur-md transition-all cursor-pointer"
-            >
-              <span>Explore Theatres</span>
-              <ChevronRight className="w-4 h-4 text-[#D4AF37]" />
-            </button>
           </div>
 
           {/* Value Highlights Pill Strip */}
-          <div className="mt-14 pt-8 border-t border-white/10 grid grid-cols-2 sm:grid-cols-4 gap-6 text-xs text-neutral-300">
+          <div className="mt-14 pt-8 border-t border-white/20 grid grid-cols-2 sm:grid-cols-4 gap-6 text-xs text-neutral-100 drop-shadow-[0_2px_10px_rgba(12,14,20,0.85)]">
             <div className="flex flex-col items-center">
               <span className="font-mono-nums font-bold text-base text-[#D4AF37]">4K LASER</span>
-              <span className="text-neutral-400">Pure Projection</span>
+              <span className="text-neutral-200">Pure Projection</span>
             </div>
             <div className="flex flex-col items-center">
               <span className="font-mono-nums font-bold text-base text-[#D4AF37]">64-CH</span>
-              <span className="text-neutral-400">Dolby Atmos Audio</span>
+              <span className="text-neutral-200">Dolby Atmos Audio</span>
             </div>
             <div className="flex flex-col items-center">
               <span className="font-mono-nums font-bold text-base text-[#D4AF37]">GOLD CLASS</span>
-              <span className="text-neutral-400">VIP Recliners</span>
+              <span className="text-neutral-200">VIP Recliners</span>
             </div>
             <div className="flex flex-col items-center">
               <span className="font-mono-nums font-bold text-base text-[#D4AF37]">MADURAI</span>
-              <span className="text-neutral-400">South Veli Center</span>
+              <span className="text-neutral-200">South Veli Center</span>
             </div>
           </div>
         </div>

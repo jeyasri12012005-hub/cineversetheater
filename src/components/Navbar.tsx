@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Film, Menu, X, Ticket } from 'lucide-react';
+import { Film, Menu, X } from 'lucide-react';
 
 interface NavbarProps {
   currentPage: 'home' | 'booking' | 'gallery';
@@ -82,31 +82,8 @@ export const Navbar: React.FC<NavbarProps> = ({ currentPage, onNavigate, onQuick
           </button>
         </nav>
 
-        {/* Zone 3: Primary Action */}
-        <div className="hidden md:flex items-center gap-4 shrink-0">
-          <button
-            onClick={() => {
-              if (onQuickBook) onQuickBook();
-              else handleNavClick('booking');
-            }}
-            className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-[#D4AF37] via-[#DFBF58] to-[#AA820A] text-black font-semibold text-xs tracking-wider uppercase rounded-md shadow-[0_4px_14px_rgba(212,175,55,0.35)] hover:shadow-[0_6px_20px_rgba(212,175,55,0.5)] hover:scale-[1.02] active:scale-[0.98] transition-all cursor-pointer whitespace-nowrap"
-          >
-            <Ticket className="w-4 h-4 text-black" />
-            <span>Book Now</span>
-          </button>
-        </div>
-
         {/* Mobile Menu Button */}
-        <div className="flex md:hidden items-center gap-2">
-          <button
-            onClick={() => {
-              if (onQuickBook) onQuickBook();
-              else handleNavClick('booking');
-            }}
-            className="px-3 py-1.5 bg-[#D4AF37] text-black text-xs font-bold rounded uppercase tracking-wider"
-          >
-            Book
-          </button>
+        <div className="flex md:hidden items-center">
           <button
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
             className="p-2 text-neutral-300 hover:text-white rounded-md bg-neutral-900/60 border border-neutral-800"
@@ -150,18 +127,6 @@ export const Navbar: React.FC<NavbarProps> = ({ currentPage, onNavigate, onQuick
           >
             Theatre Gallery
           </button>
-
-          <div className="pt-2">
-            <button
-              onClick={() => {
-                if (onQuickBook) onQuickBook();
-                else handleNavClick('booking');
-              }}
-              className="w-full py-3 bg-gradient-to-r from-[#D4AF37] to-[#AA820A] text-black font-bold text-center text-sm rounded uppercase tracking-wider shadow-md"
-            >
-              Book Now
-            </button>
-          </div>
         </div>
       )}
     </header>

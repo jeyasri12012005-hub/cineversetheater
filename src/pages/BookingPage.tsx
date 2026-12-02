@@ -1,6 +1,7 @@
 import React, { useState, useId, useMemo } from 'react';
 import { Movie, MovieFilter, ShowTime, TheatreScreen, BookingDetails } from '../types';
-import { MOVIES, THEATRE_SCREENS, SHOW_TIMES, SEAT_PRICES } from '../data/movies';
+import { THEATRE_SCREENS, SHOW_TIMES, SEAT_PRICES } from '../data/movies';
+import { useCineverseData } from '../context/CineverseDataContext';
 import { MovieCard } from '../components/MovieCard';
 import {
   Calendar,
@@ -14,7 +15,8 @@ import {
   Sparkles,
   Printer,
   RotateCcw,
-  AlertCircle
+  AlertCircle,
+  CreditCard
 } from 'lucide-react';
 
 interface BookingPageProps {
@@ -28,11 +30,14 @@ export const BookingPage: React.FC<BookingPageProps> = ({
   onClearMovieSelection,
   onNavigateHome
 }) => {
+  const { movies, shows, settings, getSeatStatusForShow, createBooking } = useCineverseData();
+
   // Filters for movie catalog
   const [activeFilter, setActiveFilter] = useState<MovieFilter>('All Movies');
 
   // Booking Flow Steps State
   const [selectedMovie, setSelectedMovie] = useState<Movie | null>(selectedMovieFromHome || null);
+  const [isSubmittingBooking, setIsSubmittingBooking] = useState(false);
 
   // Full Month Calendar Navigation State
   const [currentMonth, setCurrentMonth] = useState(new Date());
@@ -78,45 +83,94 @@ export const BookingPage: React.FC<BookingPageProps> = ({
   const nameInputId = useId();
   const mobileInputId = useId();
 
-  // Filtered movies list
+  // Filtered movies list (synced with Admin updates)
   const filteredMovies = useMemo(() => {
     if (activeFilter === 'Tamil') {
-      return MOVIES.filter((m) => m.language === 'Tamil');
+      return movies.filter((m) => m.language === 'Tamil');
     }
     if (activeFilter === 'English') {
-      return MOVIES.filter((m) => m.language === 'English');
+      return movies.filter((m) => m.language === 'English');
     }
     if (activeFilter === 'Horror') {
-      return MOVIES.filter((m) => m.genre.toLowerCase().includes('horror'));
+      return movies.filter((m) => m.genre.toLowerCase().includes('horror'));
     }
-    return MOVIES;
-  }, [activeFilter]);
+    return movies;
+  }, [activeFilter, movies]);
 
-  // 2D Cinema Seats Layout Definition
+  // Scheduled shows configured in Admin for the currently selected movie
+  const movieScheduledShows = useMemo(() => {
+    if (!selectedMovie) return [];
+    return shows.filter((s) => s.movieId === selectedMovie.id && s.isActive);
+  }, [selectedMovie, shows]);
+
+  // Active show pricing (uses Admin show pricing if matching scheduled show exists, else standard prices)
+  const activeMatchingShow = useMemo(() => {
+    if (!selectedMovie) return undefined;
+    return movieScheduledShows.find((s) => {
+      const showFormattedDate = new Date(`${s.showDate}T00:00:00`).toLocaleDateString('en-US', {
+        weekday: 'long',
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric'
+      });
+      return (
+        (s.showDate === selectedDate || showFormattedDate === selectedDate) &&
+        s.screenId === selectedScreen.id &&
+        s.showTime === selectedTime.time
+      );
+    });
+  }, [selectedMovie, movieScheduledShows, selectedDate, selectedScreen.id, selectedTime.time]);
+
+  const activePrices = useMemo(() => {
+    if (activeMatchingShow) {
+      return {
+        Executive: activeMatchingShow.priceExecutive,
+        Premium: activeMatchingShow.pricePremium,
+        'VIP Recliner': activeMatchingShow.priceVip
+      };
+    }
+    return SEAT_PRICES;
+  }, [activeMatchingShow]);
+
+  // Available Show Times (merges default SHOW_TIMES with any custom show times added in Admin for this movie)
+  const displayShowTimes = useMemo(() => {
+    const customTimes: ShowTime[] = [];
+    movieScheduledShows.forEach((s) => {
+      if (!SHOW_TIMES.some((d) => d.time === s.showTime) && !customTimes.some((c) => c.time === s.showTime)) {
+        customTimes.push({
+          id: `custom-${s.id}`,
+          period: s.period,
+          time: s.showTime
+        });
+      }
+    });
+    return [...SHOW_TIMES, ...customTimes];
+  }, [movieScheduledShows]);
+
+  // 2D Cinema Seats Layout Definition synchronized with live seat status
   const seatLayout = useMemo(() => {
     const rows = [
-      { row: 'A', tier: 'Executive' as const, seats: 10, price: SEAT_PRICES.Executive },
-      { row: 'B', tier: 'Executive' as const, seats: 10, price: SEAT_PRICES.Executive },
-      { row: 'C', tier: 'Executive' as const, seats: 10, price: SEAT_PRICES.Executive },
-      { row: 'D', tier: 'Premium' as const, seats: 12, price: SEAT_PRICES.Premium },
-      { row: 'E', tier: 'Premium' as const, seats: 12, price: SEAT_PRICES.Premium },
-      { row: 'F', tier: 'Premium' as const, seats: 12, price: SEAT_PRICES.Premium },
-      { row: 'G', tier: 'Premium' as const, seats: 12, price: SEAT_PRICES.Premium },
-      { row: 'H', tier: 'VIP Recliner' as const, seats: 8, price: SEAT_PRICES['VIP Recliner'] },
-      { row: 'J', tier: 'VIP Recliner' as const, seats: 8, price: SEAT_PRICES['VIP Recliner'] }
+      { row: 'A', tier: 'Executive' as const, seats: 10, price: activePrices.Executive },
+      { row: 'B', tier: 'Executive' as const, seats: 10, price: activePrices.Executive },
+      { row: 'C', tier: 'Executive' as const, seats: 10, price: activePrices.Executive },
+      { row: 'D', tier: 'Premium' as const, seats: 12, price: activePrices.Premium },
+      { row: 'E', tier: 'Premium' as const, seats: 12, price: activePrices.Premium },
+      { row: 'F', tier: 'Premium' as const, seats: 12, price: activePrices.Premium },
+      { row: 'G', tier: 'Premium' as const, seats: 12, price: activePrices.Premium },
+      { row: 'H', tier: 'VIP Recliner' as const, seats: 8, price: activePrices['VIP Recliner'] },
+      { row: 'J', tier: 'VIP Recliner' as const, seats: 8, price: activePrices['VIP Recliner'] }
     ];
 
-    // Seeded booked seats per show for realistic interactive 2D map
-    const bookedSeed: Record<string, string[]> = {
-      'screen-1': ['B4', 'B5', 'C3', 'D6', 'D7', 'E5', 'E6', 'E7', 'F8', 'H3', 'H4', 'J5'],
-      'screen-2': ['A2', 'C6', 'C7', 'D4', 'D5', 'E8', 'F3', 'F4', 'H2', 'J3', 'J4'],
-      'screen-3': ['A1', 'B2', 'D5', 'E4', 'E5', 'H4', 'H5', 'J2']
-    };
+    const seatStatusMap = selectedMovie
+      ? getSeatStatusForShow(selectedMovie.id, selectedScreen.id, selectedDate, selectedTime.time)
+      : {};
 
-    const bookedList = bookedSeed[selectedScreen.id] || [];
+    const bookedList = Object.entries(seatStatusMap)
+      .filter(([, status]) => status === 'booked' || status === 'blocked')
+      .map(([seatId]) => seatId);
 
-    return { rows, bookedList };
-  }, [selectedScreen.id]);
+    return { rows, bookedList, seatStatusMap };
+  }, [selectedMovie, selectedScreen.id, selectedDate, selectedTime.time, activePrices, getSeatStatusForShow]);
 
   // Handle seat click
   const toggleSeat = (seatId: string) => {
@@ -158,9 +212,9 @@ export const BookingPage: React.FC<BookingPageProps> = ({
       unitPrice: data.unitPrice
     }));
 
-    // Realistic fees: Convenience fee ₹25/ticket + 18% GST on convenience fee
-    const convenienceFee = selectedSeatIds.length * 25;
-    const gst = Math.round(convenienceFee * 0.18);
+    // Realistic fees: Convenience fee + GST
+    const convenienceFee = selectedSeatIds.length * (settings.convenienceFeePerTicket ?? 25);
+    const gst = Math.round(convenienceFee * ((settings.gstRatePercent ?? 18) / 100));
     const totalAmount = subtotal + convenienceFee + gst;
 
     return {
@@ -170,11 +224,13 @@ export const BookingPage: React.FC<BookingPageProps> = ({
       totalAmount,
       tierBreakdown
     };
-  }, [selectedSeatIds, seatLayout]);
+  }, [selectedSeatIds, seatLayout, settings.convenienceFeePerTicket, settings.gstRatePercent]);
 
-  // Validate and submit booking
-  const handleConfirmBooking = (e: React.FormEvent) => {
+  // Validate and submit booking atomically
+  const handleConfirmBooking = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmittingBooking) return;
+
     const errors: { name?: string; mobile?: string } = {};
 
     if (!customerName.trim() || customerName.trim().length < 3) {
@@ -202,12 +258,14 @@ export const BookingPage: React.FC<BookingPageProps> = ({
     }
 
     setFormErrors({});
+    setIsSubmittingBooking(true);
 
     const randomCode = Math.floor(100000 + Math.random() * 900000);
     const bookingRef = `CV-${randomCode}`;
 
     const newBooking: BookingDetails = {
       bookingId: bookingRef,
+      showId: activeMatchingShow?.id,
       movie: selectedMovie,
       date: selectedDate,
       showTime: selectedTime,
@@ -221,18 +279,20 @@ export const BookingPage: React.FC<BookingPageProps> = ({
       convenienceFee: pricingBreakdown.convenienceFee,
       gst: pricingBreakdown.gst,
       totalAmount: pricingBreakdown.totalAmount,
-      bookingTimestamp: new Date().toLocaleString()
+      bookingTimestamp: new Date().toLocaleString(),
+      bookingStatus: 'Confirmed'
     };
 
-    try {
-      const existing = JSON.parse(localStorage.getItem('cineverse_bookings') || '[]');
-      existing.unshift(newBooking);
-      localStorage.setItem('cineverse_bookings', JSON.stringify(existing));
-    } catch {
-      // safe fallback
+    const result = await createBooking(newBooking, activeMatchingShow?.id);
+    setIsSubmittingBooking(false);
+
+    if (!result.ok) {
+      alert(result.error || 'Could not complete booking. Please try again.');
+      setSelectedSeatIds([]);
+      return;
     }
 
-    setConfirmedBooking(newBooking);
+    setConfirmedBooking(result.booking || newBooking);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -448,10 +508,10 @@ export const BookingPage: React.FC<BookingPageProps> = ({
               <div>
                 <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.2em] text-[#D4AF37] mb-2">
                   <Ticket className="w-4 h-4" />
-                  <span>Box Office Portal[cite: 14]</span>
+                  <span>Box Office Portal</span>
                 </div>
                 <h1 className="font-serif-brand text-3xl sm:text-5xl font-black text-white">
-                  TICKET BOOKING[cite: 14]
+                  TICKET BOOKING
                 </h1>
                 <p className="text-sm text-neutral-400 mt-2">
                   Select your film, showtime, and preferred seating across our 3 luxury screens.
@@ -492,7 +552,7 @@ export const BookingPage: React.FC<BookingPageProps> = ({
                   </div>
 
                   <span className="text-xs text-neutral-400 font-mono-nums">
-                    Showing {filteredMovies.length} of {MOVIES.length} Verified Titles
+                    Showing {filteredMovies.length} of {movies.length} Verified Titles
                   </span>
                 </div>
 
@@ -619,6 +679,56 @@ export const BookingPage: React.FC<BookingPageProps> = ({
                   </div>
                 </div>
 
+                {/* Admin-Scheduled Shows Quick Select (shown when shows are configured for this movie) */}
+                {movieScheduledShows.length > 0 && (
+                  <div className="bg-[#120508] border border-[#D4AF37]/30 rounded-2xl p-4 sm:p-5 space-y-3">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <span className="text-xs uppercase tracking-wider font-bold text-[#D4AF37]">
+                        Scheduled Shows for {selectedMovie.title}
+                      </span>
+                      <span className="text-[11px] text-neutral-400">
+                        Click a show to auto-fill Date, Time & Screen
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-2.5">
+                      {movieScheduledShows.map((s) => {
+                        const formattedDate = new Date(`${s.showDate}T00:00:00`).toLocaleDateString('en-US', {
+                          weekday: 'long',
+                          year: 'numeric',
+                          month: 'long',
+                          day: 'numeric'
+                        });
+                        const isActiveShow =
+                          selectedDate === formattedDate &&
+                          selectedScreen.id === s.screenId &&
+                          selectedTime.time === s.showTime;
+
+                        return (
+                          <button
+                            key={s.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedDate(formattedDate);
+                              setSelectedTime({ id: `custom-${s.id}`, period: s.period, time: s.showTime });
+                              const matchedScreen = THEATRE_SCREENS.find((sc) => sc.id === s.screenId);
+                              if (matchedScreen) setSelectedScreen(matchedScreen);
+                              setSelectedSeatIds([]);
+                            }}
+                            className={`px-3.5 py-2 rounded-xl border text-left text-xs transition-all cursor-pointer ${
+                              isActiveShow
+                                ? 'bg-[#3A0715] border-[#D4AF37] text-white shadow-[0_0_12px_rgba(212,175,55,0.3)]'
+                                : 'bg-[#0f070a] border-neutral-800 text-neutral-300 hover:border-[#D4AF37]/50'
+                            }`}
+                          >
+                            <span className="font-bold text-[#D4AF37] block">{s.showDate} · {s.showTime}</span>
+                            <span className="text-[11px] text-neutral-400">{s.screenName}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 {/* STEP 3 & STEP 4: SHOW TIME & THEATRE SCREEN */}
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
                   <div className="space-y-3">
@@ -630,12 +740,15 @@ export const BookingPage: React.FC<BookingPageProps> = ({
                     </div>
 
                     <div className="grid grid-cols-2 gap-3">
-                      {SHOW_TIMES.map((st) => (
+                      {displayShowTimes.map((st) => (
                         <button
                           key={st.id}
-                          onClick={() => setSelectedTime(st)}
+                          onClick={() => {
+                            setSelectedTime(st);
+                            setSelectedSeatIds([]);
+                          }}
                           className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between ${
-                            selectedTime.id === st.id
+                            selectedTime.time === st.time
                               ? 'bg-[#3A0715] border-[#D4AF37] shadow-[0_0_15px_rgba(212,175,55,0.25)]'
                               : 'bg-[#0f070a] border-neutral-800 hover:border-neutral-700 text-neutral-300'
                           }`}
@@ -648,7 +761,7 @@ export const BookingPage: React.FC<BookingPageProps> = ({
                               {st.time}
                             </span>
                           </div>
-                          <Clock className={`w-4 h-4 ${selectedTime.id === st.id ? 'text-[#D4AF37]' : 'text-neutral-500'}`} />
+                          <Clock className={`w-4 h-4 ${selectedTime.time === st.time ? 'text-[#D4AF37]' : 'text-neutral-500'}`} />
                         </button>
                       ))}
                     </div>
@@ -736,7 +849,7 @@ export const BookingPage: React.FC<BookingPageProps> = ({
                         <div className="flex items-center justify-between text-xs text-[#D4AF37] font-black uppercase tracking-widest mb-4 border-b border-[#3A0715] pb-2">
                           <span>VIP Recliner Tier</span>
                           <span className="px-3 py-1 rounded-full bg-[#D4AF37]/10 border border-[#D4AF37]/30 font-mono-nums">
-                            ₹{SEAT_PRICES['VIP Recliner']} per seat
+                            ₹{activePrices['VIP Recliner']} per seat
                           </span>
                         </div>
                         <div className="space-y-3">
@@ -756,9 +869,10 @@ export const BookingPage: React.FC<BookingPageProps> = ({
                                     return (
                                       <button
                                         key={seatId}
+                                        type="button"
                                         onClick={() => toggleSeat(seatId)}
                                         disabled={isBooked}
-                                        title={`${seatId} - VIP Recliner (₹${SEAT_PRICES['VIP Recliner']})`}
+                                        title={`${seatId} - VIP Recliner (₹${activePrices['VIP Recliner']})`}
                                         className={`px-3 py-2 rounded-xl text-xs font-mono-nums font-bold flex flex-col items-center justify-center transition-all duration-300 cursor-pointer min-w-[45px] ${
                                           isBooked
                                             ? 'bg-slate-950/40 text-neutral-600 border border-slate-900 cursor-not-allowed opacity-30 line-through'
@@ -768,7 +882,7 @@ export const BookingPage: React.FC<BookingPageProps> = ({
                                         }`}
                                       >
                                         <span>{seatId}</span>
-                                        <span className="text-[9px] opacity-60 font-normal">₹{SEAT_PRICES['VIP Recliner']}</span>
+                                        <span className="text-[9px] opacity-60 font-normal">₹{activePrices['VIP Recliner']}</span>
                                       </button>
                                     );
                                   })}
@@ -783,7 +897,7 @@ export const BookingPage: React.FC<BookingPageProps> = ({
                         <div className="flex items-center justify-between text-xs text-neutral-300 font-bold uppercase tracking-wider mb-4 border-b border-slate-800 pb-2">
                           <span>Premium Tier</span>
                           <span className="px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 font-mono-nums text-[#D4AF37]">
-                            ₹{SEAT_PRICES.Premium} per seat
+                            ₹{activePrices.Premium} per seat
                           </span>
                         </div>
                         <div className="space-y-2.5">
@@ -803,9 +917,10 @@ export const BookingPage: React.FC<BookingPageProps> = ({
                                     return (
                                       <button
                                         key={seatId}
+                                        type="button"
                                         onClick={() => toggleSeat(seatId)}
                                         disabled={isBooked}
-                                        title={`${seatId} - Premium (₹${SEAT_PRICES.Premium})`}
+                                        title={`${seatId} - Premium (₹${activePrices.Premium})`}
                                         className={`px-3 py-2 rounded-xl text-xs font-mono-nums font-bold flex flex-col items-center justify-center transition-all duration-300 cursor-pointer min-w-[42px] ${
                                           isBooked
                                             ? 'bg-slate-950/40 text-neutral-600 border border-slate-900 cursor-not-allowed opacity-30 line-through'
@@ -815,7 +930,7 @@ export const BookingPage: React.FC<BookingPageProps> = ({
                                         }`}
                                       >
                                         <span>{seatId}</span>
-                                        <span className="text-[9px] opacity-60 font-normal">₹{SEAT_PRICES.Premium}</span>
+                                        <span className="text-[9px] opacity-60 font-normal">₹{activePrices.Premium}</span>
                                       </button>
                                     );
                                   })}
@@ -830,7 +945,7 @@ export const BookingPage: React.FC<BookingPageProps> = ({
                         <div className="flex items-center justify-between text-xs text-neutral-400 font-bold uppercase tracking-wider mb-4 border-b border-slate-800 pb-2">
                           <span>Executive Tier</span>
                           <span className="px-3 py-1 rounded-full bg-slate-800 border border-slate-700 font-mono-nums text-[#D4AF37]">
-                            ₹{SEAT_PRICES.Executive} per seat
+                            ₹{activePrices.Executive} per seat
                           </span>
                         </div>
                         <div className="space-y-2.5">
@@ -850,9 +965,10 @@ export const BookingPage: React.FC<BookingPageProps> = ({
                                     return (
                                       <button
                                         key={seatId}
+                                        type="button"
                                         onClick={() => toggleSeat(seatId)}
                                         disabled={isBooked}
-                                        title={`${seatId} - Executive (₹${SEAT_PRICES.Executive})`}
+                                        title={`${seatId} - Executive (₹${activePrices.Executive})`}
                                         className={`px-3 py-2 rounded-xl text-xs font-mono-nums font-bold flex flex-col items-center justify-center transition-all duration-300 cursor-pointer min-w-[42px] ${
                                           isBooked
                                             ? 'bg-slate-950/40 text-neutral-600 border border-slate-900 cursor-not-allowed opacity-30 line-through'
@@ -862,7 +978,7 @@ export const BookingPage: React.FC<BookingPageProps> = ({
                                         }`}
                                       >
                                         <span>{seatId}</span>
-                                        <span className="text-[9px] opacity-60 font-normal">₹{SEAT_PRICES.Executive}</span>
+                                        <span className="text-[9px] opacity-60 font-normal">₹{activePrices.Executive}</span>
                                       </button>
                                     );
                                   })}
@@ -1048,15 +1164,19 @@ export const BookingPage: React.FC<BookingPageProps> = ({
 
                       <button
                         type="submit"
-                        disabled={selectedSeatIds.length === 0}
+                        disabled={selectedSeatIds.length === 0 || isSubmittingBooking}
                         className={`w-full py-4 rounded-xl font-black text-sm tracking-widest uppercase transition-all flex items-center justify-center gap-2 cursor-pointer ${
-                          selectedSeatIds.length === 0
+                          selectedSeatIds.length === 0 || isSubmittingBooking
                             ? 'bg-neutral-800 text-neutral-500 cursor-not-allowed'
                             : 'bg-gradient-to-r from-[#D4AF37] via-[#E6C764] to-[#AA820A] text-black shadow-[0_6px_25px_rgba(212,175,55,0.4)] hover:shadow-[0_8px_35px_rgba(212,175,55,0.6)] hover:scale-[1.01] active:scale-[0.99]'
                         }`}
                       >
-                        <Ticket className="w-5 h-5" />
-                        <span>CONFIRM BOOKING (STEP 8)</span>
+                        <CreditCard className="w-5 h-5" />
+                        <span>
+                          {isSubmittingBooking
+                            ? 'PROCESSING PAYMENT...'
+                            : `PAY ₹${pricingBreakdown.totalAmount} & CONFIRM BOOKING (DEMO)`}
+                        </span>
                       </button>
 
                       <button

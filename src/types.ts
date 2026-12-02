@@ -15,6 +15,8 @@ export interface Movie {
   cast: string[];
   synopsis: string;
   rating?: number;
+  releaseDate?: string;
+  trailerUrl?: string;
 }
 
 export interface ShowTime {
@@ -31,17 +33,44 @@ export interface TheatreScreen {
   sound: string;
 }
 
+export interface ShowSchedule {
+  id: string;
+  movieId: string;
+  movieTitle?: string;
+  screenId: string;
+  screenName: string;
+  showDate: string; // YYYY-MM-DD or readable format
+  period: 'Morning' | 'Afternoon' | 'Evening' | 'Night';
+  showTime: string;
+  priceExecutive: number;
+  pricePremium: number;
+  priceVip: number;
+  isActive: boolean;
+  createdAt?: string;
+}
+
 export interface Seat {
   id: string;
   row: string;
   number: number;
   tier: 'Executive' | 'Premium' | 'VIP Recliner';
   price: number;
-  status: 'available' | 'selected' | 'booked';
+  status: 'available' | 'selected' | 'booked' | 'blocked';
 }
+
+export interface SeatOverride {
+  showKey: string; // `${movieId}__${screenId}__${date}__${time}`
+  seatId: string;
+  status: 'available' | 'booked' | 'blocked';
+  bookingId?: string;
+}
+
+export type BookingStatus = 'Confirmed' | 'Pending' | 'Cancelled';
+export type PaymentStatus = 'Paid' | 'Pending' | 'Failed';
 
 export interface BookingDetails {
   bookingId: string;
+  showId?: string;
   movie: Movie;
   date: string;
   showTime: ShowTime;
@@ -56,6 +85,28 @@ export interface BookingDetails {
   gst: number;
   totalAmount: number;
   bookingTimestamp: string;
+  bookingStatus?: BookingStatus;
+}
+
+export interface PaymentRecord {
+  id: string;
+  transactionId: string;
+  bookingId: string;
+  customerName: string;
+  phoneNumber: string;
+  amount: number;
+  paymentMethod: string;
+  paymentStatus: PaymentStatus;
+  provider: string;
+  createdAt: string;
+}
+
+export interface AdminProfile {
+  id: string;
+  email: string;
+  fullName: string;
+  role: 'Super Admin' | 'Manager';
+  createdAt?: string;
 }
 
 export interface GalleryItem {
