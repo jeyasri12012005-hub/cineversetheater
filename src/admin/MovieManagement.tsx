@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { Movie, MovieStatus } from '../types';
 import { useCineverseData } from '../context/CineverseDataContext';
+import { isPastCalendarDate } from '../utils/dateTimeFilter';
 import {
   Plus,
   Search,
@@ -327,7 +328,9 @@ export const MovieManagement: React.FC = () => {
                     </td>
                     <td className="py-3 px-4 font-mono-nums text-neutral-300">{movie.duration}</td>
                     <td className="py-3 px-4 font-mono-nums text-neutral-400">
-                      {movie.releaseDate || 'Active Schedule'}
+                      {movie.releaseDate && !isPastCalendarDate(movie.releaseDate)
+                        ? movie.releaseDate
+                        : 'Active Schedule'}
                     </td>
                     <td className="py-3 px-4">
                       <span

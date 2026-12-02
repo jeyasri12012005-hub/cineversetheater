@@ -10,6 +10,12 @@ import {
 } from '../types';
 import { MOVIES, THEATRE_SCREENS, SHOW_TIMES, SEAT_PRICES } from '../data/movies';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import {
+  getLocalTodayIso,
+  getLocalTomorrowIso,
+  isShowExpired,
+  filterUpcomingShows
+} from '../utils/dateTimeFilter';
 
 const STORAGE_KEYS = {
   MOVIES: 'cineverse_movies_v1',
@@ -52,15 +58,18 @@ export function buildShowKey(movieId: string, screenId: string, showDate: string
 }
 
 function getInitialShows(): ShowSchedule[] {
-  const todayIso = new Date().toISOString().split('T')[0];
-  return [
+  const now = new Date();
+  const todayIso = getLocalTodayIso(now);
+  const tomorrowIso = getLocalTomorrowIso(now);
+
+  const rawDefaults: ShowSchedule[] = [
     {
       id: 'default-show-1',
       movieId: 'jailer-2',
       movieTitle: 'Jailer 2',
       screenId: THEATRE_SCREENS[0].id,
       screenName: THEATRE_SCREENS[0].name,
-      showDate: todayIso,
+      showDate: isShowExpired(todayIso, SHOW_TIMES[2].time, now) ? tomorrowIso : todayIso,
       period: SHOW_TIMES[2].period,
       showTime: SHOW_TIMES[2].time,
       priceExecutive: SEAT_PRICES.Executive,
@@ -74,7 +83,7 @@ function getInitialShows(): ShowSchedule[] {
       movieTitle: 'Scene',
       screenId: THEATRE_SCREENS[1].id,
       screenName: THEATRE_SCREENS[1].name,
-      showDate: todayIso,
+      showDate: isShowExpired(todayIso, SHOW_TIMES[1].time, now) ? tomorrowIso : todayIso,
       period: SHOW_TIMES[1].period,
       showTime: SHOW_TIMES[1].time,
       priceExecutive: SEAT_PRICES.Executive,
@@ -88,7 +97,7 @@ function getInitialShows(): ShowSchedule[] {
       movieTitle: 'Ramayanam',
       screenId: THEATRE_SCREENS[0].id,
       screenName: THEATRE_SCREENS[0].name,
-      showDate: todayIso,
+      showDate: isShowExpired(todayIso, SHOW_TIMES[3].time, now) ? tomorrowIso : todayIso,
       period: SHOW_TIMES[3].period,
       showTime: SHOW_TIMES[3].time,
       priceExecutive: SEAT_PRICES.Executive,
@@ -97,6 +106,8 @@ function getInitialShows(): ShowSchedule[] {
       isActive: true
     }
   ];
+
+  return filterUpcomingShows(rawDefaults, now);
 }
 
 interface CineverseDataContextValue {
@@ -165,7 +176,7 @@ export const CineverseDataProvider: React.FC<{ children: React.ReactNode }> = ({
       const saved = localStorage.getItem(STORAGE_KEYS.SHOWS);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
+        if (Array.isArray(parsed)) return filterUpcomingShows(parsed);
       }
     } catch {
       // ignore
@@ -243,9 +254,14 @@ export const CineverseDataProvider: React.FC<{ children: React.ReactNode }> = ({
 
     setIsLoadingData(true);
     try {
+      const todayIso = getLocalTodayIso();
       const [moviesRes, showsRes, seatsRes, settingsRes] = await Promise.all([
         supabase.from('movies').select('*').order('created_at', { ascending: true }),
-        supabase.from('shows').select('*').order('show_date', { ascending: true }),
+        supabase
+          .from('shows')
+          .select('*')
+          .gte('show_date', todayIso)
+          .order('show_date', { ascending: true }),
         supabase.from('show_seats').select('*'),
         supabase.from('theater_settings').select('*').eq('id', 1).maybeSingle()
       ]);
@@ -286,20 +302,22 @@ export const CineverseDataProvider: React.FC<{ children: React.ReactNode }> = ({
       }
 
       if (!showsRes.error && showsRes.data) {
-        const mappedShows: ShowSchedule[] = showsRes.data.map((row: any) => ({
-          id: row.id,
-          movieId: row.movie_id,
-          screenId: row.screen_id,
-          screenName: row.screen_name,
-          showDate: row.show_date,
-          period: row.period,
-          showTime: row.show_time,
-          priceExecutive: row.price_executive,
-          pricePremium: row.price_premium,
-          priceVip: row.price_vip,
-          isActive: row.is_active,
-          createdAt: row.created_at
-        }));
+        const mappedShows: ShowSchedule[] = filterUpcomingShows(
+          showsRes.data.map((row: any) => ({
+            id: row.id,
+            movieId: row.movie_id,
+            screenId: row.screen_id,
+            screenName: row.screen_name,
+            showDate: row.show_date,
+            period: row.period,
+            showTime: row.show_time,
+            priceExecutive: row.price_executive,
+            pricePremium: row.price_premium,
+            priceVip: row.price_vip,
+            isActive: row.is_active,
+            createdAt: row.created_at
+          }))
+        );
         setShows(mappedShows);
         persistLocal(STORAGE_KEYS.SHOWS, mappedShows);
       }
@@ -406,7 +424,7 @@ export const CineverseDataProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!e.newValue) return;
       try {
         if (e.key === STORAGE_KEYS.MOVIES) setMovies(JSON.parse(e.newValue));
-        if (e.key === STORAGE_KEYS.SHOWS) setShows(JSON.parse(e.newValue));
+        if (e.key === STORAGE_KEYS.SHOWS) setShows(filterUpcomingShows(JSON.parse(e.newValue)));
         if (e.key === STORAGE_KEYS.BOOKINGS) setBookings(JSON.parse(e.newValue));
         if (e.key === STORAGE_KEYS.PAYMENTS) setPayments(JSON.parse(e.newValue));
         if (e.key === STORAGE_KEYS.SEAT_OVERRIDES) setSeatOverrides(JSON.parse(e.newValue));
@@ -559,6 +577,13 @@ export const CineverseDataProvider: React.FC<{ children: React.ReactNode }> = ({
 
   // Show CRUD
   const addShow = async (showInput: Omit<ShowSchedule, 'id'>): Promise<{ ok: boolean; error?: string }> => {
+    if (isShowExpired(showInput.showDate, showInput.showTime)) {
+      return {
+        ok: false,
+        error: 'Cannot schedule a show on a past date or an already-passed showtime.'
+      };
+    }
+
     const conflict = shows.find(
       (s) =>
         s.screenId === showInput.screenId &&
@@ -608,6 +633,13 @@ export const CineverseDataProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const updateShow = async (show: ShowSchedule): Promise<{ ok: boolean; error?: string }> => {
+    if (isShowExpired(show.showDate, show.showTime)) {
+      return {
+        ok: false,
+        error: 'Cannot set a show to a past date or an already-passed showtime.'
+      };
+    }
+
     const conflict = shows.find(
       (s) =>
         s.id !== show.id &&
@@ -741,6 +773,13 @@ export const CineverseDataProvider: React.FC<{ children: React.ReactNode }> = ({
     bookingInput: BookingDetails,
     showId?: string
   ): Promise<{ ok: boolean; error?: string; booking?: BookingDetails }> => {
+    if (isShowExpired(bookingInput.date, bookingInput.showTime.time)) {
+      return {
+        ok: false,
+        error: 'This showtime has already started or expired. Please select an upcoming date and showtime.'
+      };
+    }
+
     const showKey = buildShowKey(
       bookingInput.movie.id,
       bookingInput.screen.id,

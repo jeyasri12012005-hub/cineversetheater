@@ -2,6 +2,11 @@ import React, { useState, useMemo } from 'react';
 import { THEATRE_SCREENS, SHOW_TIMES } from '../data/movies';
 import { useCineverseData } from '../context/CineverseDataContext';
 import { Lock, Unlock, CheckCircle2, Armchair, AlertCircle } from 'lucide-react';
+import {
+  getLocalTodayIso,
+  isShowExpired,
+  getFirstUpcomingDateAndTime
+} from '../utils/dateTimeFilter';
 
 const SEAT_ROWS = [
   { row: 'A', tier: 'Executive', seats: 10 },
@@ -18,10 +23,13 @@ const SEAT_ROWS = [
 export const SeatManagement: React.FC = () => {
   const { movies, shows, getSeatStatusForShow, updateSeatsStatus } = useCineverseData();
 
+  const todayIso = getLocalTodayIso();
+  const initialUpcoming = useMemo(() => getFirstUpcomingDateAndTime(SHOW_TIMES, new Date()), []);
+
   const [selectedMovieId, setSelectedMovieId] = useState<string>(movies[0]?.id || '');
   const [selectedScreenId, setSelectedScreenId] = useState<string>(THEATRE_SCREENS[0].id);
-  const [isoDate, setIsoDate] = useState<string>(new Date().toISOString().split('T')[0]);
-  const [selectedTime, setSelectedTime] = useState<string>(SHOW_TIMES[2].time);
+  const [isoDate, setIsoDate] = useState<string>(initialUpcoming.isoDate);
+  const [selectedTime, setSelectedTime] = useState<string>(initialUpcoming.firstTime.time);
   const [adminSelectedSeats, setAdminSelectedSeats] = useState<string[]>([]);
   const [isUpdating, setIsUpdating] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -35,16 +43,16 @@ export const SeatManagement: React.FC = () => {
     });
   }, [isoDate]);
 
-  // Available show times (default + any custom ones for this movie)
+  // Available upcoming show times (default + any custom upcoming ones for this movie)
   const availableTimes = useMemo(() => {
     const times = SHOW_TIMES.map((t) => t.time);
     shows
-      .filter((s) => s.movieId === selectedMovieId)
+      .filter((s) => s.movieId === selectedMovieId && !isShowExpired(s.showDate, s.showTime))
       .forEach((s) => {
         if (!times.includes(s.showTime)) times.push(s.showTime);
       });
-    return times;
-  }, [shows, selectedMovieId]);
+    return times.filter((t) => !isShowExpired(isoDate, t));
+  }, [shows, selectedMovieId, isoDate]);
 
   const seatStatusMap = useMemo(() => {
     if (!selectedMovieId) return {};
@@ -158,10 +166,15 @@ export const SeatManagement: React.FC = () => {
           </label>
           <input
             type="date"
+            min={todayIso}
             value={isoDate}
             onChange={(e) => {
-              setIsoDate(e.target.value);
+              const nextDate = e.target.value;
+              if (!nextDate || nextDate < todayIso) return;
+              setIsoDate(nextDate);
               setAdminSelectedSeats([]);
+              const firstValid = SHOW_TIMES.find((t) => !isShowExpired(nextDate, t.time));
+              if (firstValid) setSelectedTime(firstValid.time);
             }}
             className="w-full bg-[#150a0f] border border-[#3A0715] focus:border-[#D4AF37] rounded-lg px-3 py-2.5 text-white font-mono-nums focus:outline-none"
           />
@@ -172,18 +185,23 @@ export const SeatManagement: React.FC = () => {
             Show Time
           </label>
           <select
-            value={selectedTime}
+            value={availableTimes.includes(selectedTime) ? selectedTime : availableTimes[0] || ''}
+            disabled={availableTimes.length === 0}
             onChange={(e) => {
               setSelectedTime(e.target.value);
               setAdminSelectedSeats([]);
             }}
-            className="w-full bg-[#150a0f] border border-[#3A0715] focus:border-[#D4AF37] rounded-lg px-3 py-2.5 text-white font-mono-nums focus:outline-none"
+            className="w-full bg-[#150a0f] border border-[#3A0715] focus:border-[#D4AF37] rounded-lg px-3 py-2.5 text-white font-mono-nums focus:outline-none disabled:opacity-50"
           >
-            {availableTimes.map((t) => (
-              <option key={t} value={t}>
-                {t}
-              </option>
-            ))}
+            {availableTimes.length === 0 ? (
+              <option value="">No upcoming shows available for this time</option>
+            ) : (
+              availableTimes.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))
+            )}
           </select>
         </div>
       </div>

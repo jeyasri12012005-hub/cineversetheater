@@ -1,8 +1,14 @@
-import React, { useState, useId, useMemo } from 'react';
+import React, { useState, useId, useMemo, useEffect } from 'react';
 import { Movie, MovieFilter, ShowTime, TheatreScreen, BookingDetails } from '../types';
 import { THEATRE_SCREENS, SHOW_TIMES, SEAT_PRICES } from '../data/movies';
 import { useCineverseData } from '../context/CineverseDataContext';
 import { MovieCard } from '../components/MovieCard';
+import {
+  formatFullDateString,
+  isPastCalendarDate,
+  isShowExpired,
+  getFirstUpcomingDateAndTime
+} from '../utils/dateTimeFilter';
 import {
   Calendar,
   Clock,
@@ -39,8 +45,25 @@ export const BookingPage: React.FC<BookingPageProps> = ({
   const [selectedMovie, setSelectedMovie] = useState<Movie | null>(selectedMovieFromHome || null);
   const [isSubmittingBooking, setIsSubmittingBooking] = useState(false);
 
+  // Real-time local clock for automatic expiry of past dates & elapsed showtimes
+  const [now, setNow] = useState<Date>(() => new Date());
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNow(new Date());
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Determine initial valid upcoming date & showtime (auto-advances to tomorrow if all today's shows passed)
+  const initialUpcoming = useMemo(
+    () => getFirstUpcomingDateAndTime(SHOW_TIMES, new Date(), SHOW_TIMES[2]),
+    []
+  );
+
   // Full Month Calendar Navigation State
-  const [currentMonth, setCurrentMonth] = useState(new Date());
+  const [currentMonth, setCurrentMonth] = useState(
+    () => new Date(initialUpcoming.dateObj.getFullYear(), initialUpcoming.dateObj.getMonth(), 1)
+  );
 
   const getDaysInMonth = (year: number, month: number) => {
     const date = new Date(year, month, 1);
@@ -57,15 +80,24 @@ export const BookingPage: React.FC<BookingPageProps> = ({
   const monthName = currentMonth.toLocaleString('default', { month: 'long', year: 'numeric' });
   const daysInMonth = useMemo(() => getDaysInMonth(year, month), [year, month]);
 
-  const prevMonth = () => setCurrentMonth(new Date(year, month - 1, 1));
-  const nextMonth = () => setCurrentMonth(new Date(year, month + 1, 1));
-
-  // Default selected date initialized to today's full date string
-  const [selectedDate, setSelectedDate] = useState<string>(
-    new Date().toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })
+  const upcomingDaysInMonth = useMemo(
+    () => daysInMonth.filter((dayDate) => !isPastCalendarDate(dayDate, now)),
+    [daysInMonth, now]
   );
 
-  const [selectedTime, setSelectedTime] = useState<ShowTime>(SHOW_TIMES[2]); // Default 06:45 PM
+  const canGoPrevMonth =
+    year > now.getFullYear() || (year === now.getFullYear() && month > now.getMonth());
+
+  const prevMonth = () => {
+    if (!canGoPrevMonth) return;
+    setCurrentMonth(new Date(year, month - 1, 1));
+  };
+  const nextMonth = () => setCurrentMonth(new Date(year, month + 1, 1));
+
+  // Default selected date initialized to nearest upcoming date with available shows
+  const [selectedDate, setSelectedDate] = useState<string>(initialUpcoming.fullDateString);
+
+  const [selectedTime, setSelectedTime] = useState<ShowTime>(initialUpcoming.firstTime);
   const [selectedScreen, setSelectedScreen] = useState<TheatreScreen>(THEATRE_SCREENS[0]);
 
   // Selected Seats set
@@ -97,11 +129,13 @@ export const BookingPage: React.FC<BookingPageProps> = ({
     return movies;
   }, [activeFilter, movies]);
 
-  // Scheduled shows configured in Admin for the currently selected movie
+  // Scheduled shows configured in Admin for the currently selected movie (upcoming & non-expired only)
   const movieScheduledShows = useMemo(() => {
     if (!selectedMovie) return [];
-    return shows.filter((s) => s.movieId === selectedMovie.id && s.isActive);
-  }, [selectedMovie, shows]);
+    return shows.filter(
+      (s) => s.movieId === selectedMovie.id && s.isActive && !isShowExpired(s.showDate, s.showTime, now)
+    );
+  }, [selectedMovie, shows, now]);
 
   // Active show pricing (uses Admin show pricing if matching scheduled show exists, else standard prices)
   const activeMatchingShow = useMemo(() => {
@@ -132,7 +166,7 @@ export const BookingPage: React.FC<BookingPageProps> = ({
     return SEAT_PRICES;
   }, [activeMatchingShow]);
 
-  // Available Show Times (merges default SHOW_TIMES with any custom show times added in Admin for this movie)
+  // Available Show Times (merges default SHOW_TIMES with any custom upcoming show times for this movie)
   const displayShowTimes = useMemo(() => {
     const customTimes: ShowTime[] = [];
     movieScheduledShows.forEach((s) => {
@@ -146,6 +180,50 @@ export const BookingPage: React.FC<BookingPageProps> = ({
     });
     return [...SHOW_TIMES, ...customTimes];
   }, [movieScheduledShows]);
+
+  // Filter showtimes against current local date & time (hide expired showtimes for today)
+  const availableShowTimesForSelectedDate = useMemo(() => {
+    if (isPastCalendarDate(selectedDate, now)) return [];
+    return displayShowTimes.filter((st) => !isShowExpired(selectedDate, st.time, now));
+  }, [displayShowTimes, selectedDate, now]);
+
+  const isSelectedShowExpired = useMemo(
+    () =>
+      isPastCalendarDate(selectedDate, now) ||
+      availableShowTimesForSelectedDate.length === 0 ||
+      isShowExpired(selectedDate, selectedTime.time, now),
+    [selectedDate, availableShowTimesForSelectedDate.length, selectedTime.time, now]
+  );
+
+  // Keep selectedDate & selectedTime automatically synced to valid upcoming slots
+  useEffect(() => {
+    if (isPastCalendarDate(selectedDate, now)) {
+      const nextValid = getFirstUpcomingDateAndTime(displayShowTimes, now);
+      setSelectedDate(nextValid.fullDateString);
+      setCurrentMonth(new Date(nextValid.dateObj.getFullYear(), nextValid.dateObj.getMonth(), 1));
+      setSelectedTime(nextValid.firstTime);
+      setSelectedSeatIds([]);
+      return;
+    }
+
+    if (
+      availableShowTimesForSelectedDate.length > 0 &&
+      !availableShowTimesForSelectedDate.some((st) => st.time === selectedTime.time)
+    ) {
+      setSelectedTime(availableShowTimesForSelectedDate[0]);
+      setSelectedSeatIds([]);
+    }
+  }, [selectedDate, selectedTime.time, availableShowTimesForSelectedDate, displayShowTimes, now]);
+
+  const handleJumpToNextUpcomingDate = () => {
+    const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    setSelectedDate(formatFullDateString(tomorrow));
+    setCurrentMonth(new Date(tomorrow.getFullYear(), tomorrow.getMonth(), 1));
+    if (displayShowTimes.length > 0) {
+      setSelectedTime(displayShowTimes[0]);
+    }
+    setSelectedSeatIds([]);
+  };
 
   // 2D Cinema Seats Layout Definition synchronized with live seat status
   const seatLayout = useMemo(() => {
@@ -174,7 +252,7 @@ export const BookingPage: React.FC<BookingPageProps> = ({
 
   // Handle seat click
   const toggleSeat = (seatId: string) => {
-    if (seatLayout.bookedList.includes(seatId)) return;
+    if (isSelectedShowExpired || seatLayout.bookedList.includes(seatId)) return;
 
     setSelectedSeatIds((prev) => {
       if (prev.includes(seatId)) {
@@ -252,6 +330,16 @@ export const BookingPage: React.FC<BookingPageProps> = ({
       return;
     }
 
+    const latestNow = new Date();
+    if (
+      isPastCalendarDate(selectedDate, latestNow) ||
+      isShowExpired(selectedDate, selectedTime.time, latestNow)
+    ) {
+      setNow(latestNow);
+      alert('No upcoming shows available for this time. Please choose an upcoming showtime.');
+      return;
+    }
+
     if (Object.keys(errors).length > 0) {
       setFormErrors(errors);
       return;
@@ -312,6 +400,15 @@ export const BookingPage: React.FC<BookingPageProps> = ({
     }
     if (selectedSeatIds.length === 0) {
       alert('Please select at least one seat to proceed with booking via WhatsApp.');
+      return;
+    }
+    const latestNow = new Date();
+    if (
+      isPastCalendarDate(selectedDate, latestNow) ||
+      isShowExpired(selectedDate, selectedTime.time, latestNow)
+    ) {
+      setNow(latestNow);
+      alert('No upcoming shows available for this time. Please choose an upcoming showtime.');
       return;
     }
 
@@ -623,16 +720,23 @@ export const BookingPage: React.FC<BookingPageProps> = ({
                     </div>
 
                     <div className="flex items-center gap-3">
-                      <button 
+                      <button
+                        type="button"
                         onClick={prevMonth}
-                        className="px-3 py-1.5 bg-[#120508] hover:bg-[#3A0715] text-[#D4AF37] rounded-lg border border-[#3A0715] text-xs font-bold transition cursor-pointer"
+                        disabled={!canGoPrevMonth}
+                        className={`px-3 py-1.5 bg-[#120508] rounded-lg border border-[#3A0715] text-xs font-bold transition ${
+                          canGoPrevMonth
+                            ? 'hover:bg-[#3A0715] text-[#D4AF37] cursor-pointer'
+                            : 'text-neutral-600 opacity-50 cursor-not-allowed'
+                        }`}
                       >
                         &larr; Prev
                       </button>
                       <span className="font-serif-brand text-sm font-bold tracking-wider text-[#D4AF37]">
                         {monthName}
                       </span>
-                      <button 
+                      <button
+                        type="button"
                         onClick={nextMonth}
                         className="px-3 py-1.5 bg-[#120508] hover:bg-[#3A0715] text-[#D4AF37] rounded-lg border border-[#3A0715] text-xs font-bold transition cursor-pointer"
                       >
@@ -646,34 +750,61 @@ export const BookingPage: React.FC<BookingPageProps> = ({
                     <span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span>
                   </div>
 
-                  {/* Days Grid */}
-                  <div className="grid grid-cols-7 gap-2">
-                    {daysInMonth.map((dayDate, idx) => {
-                      const fullDateString = dayDate.toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
-                      const isSelected = selectedDate === fullDateString;
-                      const isToday = new Date().toDateString() === dayDate.toDateString();
+                  {/* Days Grid (Only Upcoming Dates >= Today Displayed) */}
+                  {upcomingDaysInMonth.length === 0 ? (
+                    <div className="py-6 text-center text-xs text-neutral-400 space-y-2">
+                      <p>No upcoming dates left in {monthName}.</p>
+                      <button
+                        type="button"
+                        onClick={nextMonth}
+                        className="px-4 py-2 bg-[#3A0715] text-[#D4AF37] border border-[#D4AF37]/40 rounded-lg font-semibold cursor-pointer"
+                      >
+                        View Next Month
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-7 gap-2">
+                      {upcomingDaysInMonth.map((dayDate, idx) => {
+                        const fullDateString = formatFullDateString(dayDate);
+                        const isSelected = selectedDate === fullDateString;
+                        const isToday = now.toDateString() === dayDate.toDateString();
+                        const startCols = [
+                          'col-start-1',
+                          'col-start-2',
+                          'col-start-3',
+                          'col-start-4',
+                          'col-start-5',
+                          'col-start-6',
+                          'col-start-7'
+                        ];
+                        const colStartClass = idx === 0 ? startCols[dayDate.getDay()] : '';
 
-                      return (
-                        <button
-                          key={idx}
-                          onClick={() => setSelectedDate(fullDateString)}
-                          className={`p-3 rounded-xl flex flex-col items-center justify-center text-xs font-bold transition-all duration-300 cursor-pointer ${
-                            isSelected
-                              ? 'bg-gradient-to-tr from-[#AA820A] via-[#D4AF37] to-[#F3DE8A] text-black shadow-[0_0_20px_rgba(212,175,55,0.7)] scale-105 border border-amber-200 font-black'
-                              : isToday
-                              ? 'bg-[#3A0715] text-[#D4AF37] border border-[#D4AF37]/60 shadow-[0_0_10px_rgba(212,175,55,0.3)]'
-                              : 'bg-[#0f070a]/80 hover:bg-[#1a0c10] text-neutral-300 border border-neutral-800'
-                          }`}
-                        >
-                          <span className="text-sm font-serif-brand">{dayDate.getDate()}</span>
-                          <span className="text-[9px] opacity-70 font-normal uppercase">
-                            {dayDate.toLocaleString('default', { weekday: 'short' })}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                  
+                        return (
+                          <button
+                            key={fullDateString}
+                            type="button"
+                            onClick={() => {
+                              setSelectedDate(fullDateString);
+                              setSelectedSeatIds([]);
+                            }}
+                            className={`${colStartClass} p-3 rounded-xl flex flex-col items-center justify-center text-xs font-bold transition-all duration-300 cursor-pointer ${
+                              isSelected
+                                ? 'bg-gradient-to-tr from-[#AA820A] via-[#D4AF37] to-[#F3DE8A] text-black shadow-[0_0_20px_rgba(212,175,55,0.7)] scale-105 border border-amber-200 font-black'
+                                : isToday
+                                ? 'bg-[#3A0715] text-[#D4AF37] border border-[#D4AF37]/60 shadow-[0_0_10px_rgba(212,175,55,0.3)]'
+                                : 'bg-[#0f070a]/80 hover:bg-[#1a0c10] text-neutral-300 border border-neutral-800'
+                            }`}
+                          >
+                            <span className="text-sm font-serif-brand">{dayDate.getDate()}</span>
+                            <span className="text-[9px] opacity-70 font-normal uppercase">
+                              {dayDate.toLocaleString('default', { weekday: 'short' })}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
                   <div className="text-xs text-neutral-400 pt-1 text-center font-mono-nums">
                     Selected Date: <strong className="text-[#D4AF37]">{selectedDate}</strong>
                   </div>
@@ -739,32 +870,47 @@ export const BookingPage: React.FC<BookingPageProps> = ({
                       <span>Select Show Time</span>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-3">
-                      {displayShowTimes.map((st) => (
+                    {availableShowTimesForSelectedDate.length === 0 ? (
+                      <div className="p-5 rounded-xl border border-[#3A0715] bg-[#0f070a] text-center space-y-3">
+                        <p className="text-xs text-neutral-300 font-medium">
+                          No upcoming shows available for this time
+                        </p>
                         <button
-                          key={st.id}
-                          onClick={() => {
-                            setSelectedTime(st);
-                            setSelectedSeatIds([]);
-                          }}
-                          className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between ${
-                            selectedTime.time === st.time
-                              ? 'bg-[#3A0715] border-[#D4AF37] shadow-[0_0_15px_rgba(212,175,55,0.25)]'
-                              : 'bg-[#0f070a] border-neutral-800 hover:border-neutral-700 text-neutral-300'
-                          }`}
+                          type="button"
+                          onClick={handleJumpToNextUpcomingDate}
+                          className="px-4 py-2 rounded-lg bg-[#3A0715] hover:bg-[#520a1e] text-[#D4AF37] border border-[#D4AF37]/40 text-xs font-semibold transition-colors cursor-pointer"
                         >
-                          <div>
-                            <span className="text-[11px] uppercase tracking-wider text-neutral-400 block font-semibold">
-                              {st.period}
-                            </span>
-                            <span className="font-mono-nums text-base font-bold text-white block mt-0.5">
-                              {st.time}
-                            </span>
-                          </div>
-                          <Clock className={`w-4 h-4 ${selectedTime.time === st.time ? 'text-[#D4AF37]' : 'text-neutral-500'}`} />
+                          Switch to Next Upcoming Date
                         </button>
-                      ))}
-                    </div>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-2 gap-3">
+                        {availableShowTimesForSelectedDate.map((st) => (
+                          <button
+                            key={st.id}
+                            onClick={() => {
+                              setSelectedTime(st);
+                              setSelectedSeatIds([]);
+                            }}
+                            className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between ${
+                              selectedTime.time === st.time
+                                ? 'bg-[#3A0715] border-[#D4AF37] shadow-[0_0_15px_rgba(212,175,55,0.25)]'
+                                : 'bg-[#0f070a] border-neutral-800 hover:border-neutral-700 text-neutral-300'
+                            }`}
+                          >
+                            <div>
+                              <span className="text-[11px] uppercase tracking-wider text-neutral-400 block font-semibold">
+                                {st.period}
+                              </span>
+                              <span className="font-mono-nums text-base font-bold text-white block mt-0.5">
+                                {st.time}
+                              </span>
+                            </div>
+                            <Clock className={`w-4 h-4 ${selectedTime.time === st.time ? 'text-[#D4AF37]' : 'text-neutral-500'}`} />
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
                   <div className="space-y-3">
@@ -1112,7 +1258,9 @@ export const BookingPage: React.FC<BookingPageProps> = ({
                         <div className="flex justify-between pb-2 border-b border-neutral-800">
                           <span className="text-neutral-400">Date & Showtime</span>
                           <span className="text-white text-right truncate max-w-[200px]">
-                            {selectedDate} · {selectedTime.time}
+                            {isSelectedShowExpired
+                              ? 'No upcoming shows available for this time'
+                              : `${selectedDate} · ${selectedTime.time}`}
                           </span>
                         </div>
 
@@ -1164,9 +1312,9 @@ export const BookingPage: React.FC<BookingPageProps> = ({
 
                       <button
                         type="submit"
-                        disabled={selectedSeatIds.length === 0 || isSubmittingBooking}
+                        disabled={selectedSeatIds.length === 0 || isSubmittingBooking || isSelectedShowExpired}
                         className={`w-full py-4 rounded-xl font-black text-sm tracking-widest uppercase transition-all flex items-center justify-center gap-2 cursor-pointer ${
-                          selectedSeatIds.length === 0 || isSubmittingBooking
+                          selectedSeatIds.length === 0 || isSubmittingBooking || isSelectedShowExpired
                             ? 'bg-neutral-800 text-neutral-500 cursor-not-allowed'
                             : 'bg-gradient-to-r from-[#D4AF37] via-[#E6C764] to-[#AA820A] text-black shadow-[0_6px_25px_rgba(212,175,55,0.4)] hover:shadow-[0_8px_35px_rgba(212,175,55,0.6)] hover:scale-[1.01] active:scale-[0.99]'
                         }`}
@@ -1182,9 +1330,9 @@ export const BookingPage: React.FC<BookingPageProps> = ({
                       <button
                         type="button"
                         onClick={handleBookViaWhatsApp}
-                        disabled={selectedSeatIds.length === 0}
+                        disabled={selectedSeatIds.length === 0 || isSelectedShowExpired}
                         className={`w-full py-3.5 rounded-xl font-black text-sm tracking-widest uppercase transition-all flex items-center justify-center gap-2.5 cursor-pointer ${
-                          selectedSeatIds.length === 0
+                          selectedSeatIds.length === 0 || isSelectedShowExpired
                             ? 'bg-neutral-800 text-neutral-500 cursor-not-allowed'
                             : 'bg-[#25D366] hover:bg-[#20bd5a] text-black shadow-[0_4px_20px_rgba(37,211,102,0.3)] hover:shadow-[0_6px_25px_rgba(37,211,102,0.5)] hover:scale-[1.01] active:scale-[0.99]'
                         }`}

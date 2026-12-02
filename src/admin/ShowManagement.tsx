@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { ShowSchedule } from '../types';
 import { THEATRE_SCREENS, SHOW_TIMES, SEAT_PRICES } from '../data/movies';
 import { useCineverseData } from '../context/CineverseDataContext';
+import { getLocalTodayIso, isShowExpired, filterUpcomingShows } from '../utils/dateTimeFilter';
 import {
   Plus,
   Calendar,
@@ -36,7 +37,7 @@ export const ShowManagement: React.FC = () => {
   const [isSaving, setIsSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  const todayIso = new Date().toISOString().split('T')[0];
+  const todayIso = getLocalTodayIso();
 
   const [form, setForm] = useState<ShowFormState>({
     movieId: movies[0]?.id || '',
@@ -50,9 +51,11 @@ export const ShowManagement: React.FC = () => {
     isActive: true
   });
 
+  const upcomingShows = useMemo(() => filterUpcomingShows(shows), [shows]);
+
   const filteredShows = useMemo(() => {
-    return shows.filter((s) => filterMovieId === 'ALL' || s.movieId === filterMovieId);
-  }, [shows, filterMovieId]);
+    return upcomingShows.filter((s) => filterMovieId === 'ALL' || s.movieId === filterMovieId);
+  }, [upcomingShows, filterMovieId]);
 
   const getMovieTitle = (movieId: string, fallback?: string) => {
     return movies.find((m) => m.id === movieId)?.title || fallback || 'Unknown Movie';
@@ -97,6 +100,14 @@ export const ShowManagement: React.FC = () => {
     e.preventDefault();
     if (!form.movieId || !form.showDate || !form.showTime.trim()) {
       setFeedback({ type: 'error', text: 'Please select a movie, date, and show time.' });
+      return;
+    }
+
+    if (isShowExpired(form.showDate, form.showTime.trim())) {
+      setFeedback({
+        type: 'error',
+        text: 'Cannot schedule a show on a past date or an already-passed showtime.'
+      });
       return;
     }
 
@@ -197,7 +208,7 @@ export const ShowManagement: React.FC = () => {
             onChange={(e) => setFilterMovieId(e.target.value)}
             className="bg-[#0e070a] border border-[#3A0715] focus:border-[#D4AF37] rounded-lg px-3 py-2 text-xs text-white focus:outline-none"
           >
-            <option value="ALL">All Movies ({shows.length} Shows)</option>
+            <option value="ALL">All Movies ({upcomingShows.length} Shows)</option>
             {movies.map((m) => (
               <option key={m.id} value={m.id}>
                 {m.title}
@@ -362,6 +373,7 @@ export const ShowManagement: React.FC = () => {
                   <input
                     type="date"
                     required
+                    min={todayIso}
                     value={form.showDate}
                     onChange={(e) => setForm({ ...form, showDate: e.target.value })}
                     className="w-full bg-[#150a0f] border border-[#3A0715] focus:border-[#D4AF37] rounded-lg px-3 py-2.5 text-white font-mono-nums focus:outline-none"
